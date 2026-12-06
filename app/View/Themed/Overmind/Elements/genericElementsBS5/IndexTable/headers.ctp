@@ -1,4 +1,10 @@
 <?php
+    /*
+     * `extra`: raw HTML appended as a further row of the head, for an index
+     * that draws a header spanning its own nested rows (the Objects tab's
+     * single shared attribute header). Absent for every other caller.
+     */
+    $extra = $extra ?? '';
     $selectAllCheckbox = false;
     echo '<thead class="checkbox-index">';
     foreach ($fields as $k => $header) {
@@ -100,5 +106,6 @@
             );
         }
     }
+    echo $extra;
     echo '</thead>';
 ?>

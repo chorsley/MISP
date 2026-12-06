@@ -372,16 +372,20 @@
     transform: rotate(180deg);
 }
 
-/* Pulled open, the block simply grows: the content sits above the foot, the
-   line of the panel's deeper hue marking where the foot begins. */
+/* Pulled open, the block reads as one sheet of grouped facts rather than a
+   scatter of fields: an identity line, then three aligned groups. */
 .eh-details-body {
-    padding: .2rem 0 .4rem;
+    padding: .35rem 0 .55rem;
+}
+
+.eh-details-identity {
+    margin-bottom: .9rem;
 }
 
 .eh-details-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
-    gap: 1rem 1.5rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.1rem 2rem;
 }
 
 .eh-details-section {
@@ -389,7 +393,7 @@
 }
 
 .eh-details-label {
-    margin: 0 0 .4rem;
+    margin: 0 0 .45rem;
     font-size: .68rem;
     font-weight: 700;
     letter-spacing: .05em;
@@ -397,10 +401,11 @@
     color: var(--bs-secondary-color);
 }
 
+/* Keys share one width, so the three groups align down the panel. */
 .eh-dl {
     display: grid;
-    grid-template-columns: minmax(5.5rem, auto) minmax(0, 1fr);
-    gap: .25rem .65rem;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    gap: .3rem .75rem;
     margin: 0;
     font-size: .82rem;
 }
@@ -452,8 +457,13 @@
 }
 
 /* ── related events ─────────────────────────────────────────── */
-.eh-details-extensions {
-    margin-top: 1rem;
+/* Related events and Activity sit under the facts as full-width rows, on the
+   same hairline, so they read as the sheet's lower bands. */
+.eh-details-extensions,
+.eh-details-activity {
+    margin-top: 1.1rem;
+    padding-top: .95rem;
+    border-top: 1px solid var(--bs-border-color);
 }
 
 .eh-ext-list {
@@ -527,14 +537,13 @@
     font-size: .74rem;
 }
 
-/* ── activity fragment ──────────────────────────────────────── */
-.eh-details-activity {
-    margin-top: 1rem;
-    padding-top: .9rem;
-    border-top: 1px solid var(--bs-border-color);
+/* ── responsive ─────────────────────────────────────────────── */
+@media (max-width: 991.98px) {
+    .eh-details-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 
-/* ── responsive ─────────────────────────────────────────────── */
 @media (max-width: 767.98px) {
     .eh-main {
         flex-direction: column;
@@ -565,6 +574,10 @@
 
     .eh-states {
         gap: .45rem .9rem;
+    }
+
+    .eh-details-grid {
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .eh-details-toggle {

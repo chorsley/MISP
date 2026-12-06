@@ -77,6 +77,9 @@
 .oi-refs.is-empty {
     color: var(--bs-tertiary-color);
 }
+.oi-refs-none {
+    color: var(--bs-tertiary-color);
+}
 
 .oi-event {
     max-width: 18rem;
@@ -133,6 +136,117 @@
 }
 .oi-detail-box > .misp-loader {
     margin: .75rem auto;
+}
+
+/* The objects' attribute tables share one grid: a fixed layout over the columns
+   the page actually fills, so every expanded object's columns line up. */
+.oi-attrs-table--fixed {
+    table-layout: fixed;
+    width: 100%;
+}
+
+/* One shared attribute header, drawn once in the objects' own head instead of
+   inside every expanded object. It has something to label only while an object
+   is open (the container wears `.oi-has-open`). */
+.ix-table > thead > tr.oi-attr-head-row > th.oi-attr-head-cell {
+    position: sticky;
+    top: calc(var(--ix-top, 0px) + var(--ix-head-h, 36px));
+    z-index: 4;
+    height: auto;
+    padding: 0 .75rem 0 2.75rem;
+    background: var(--bs-body-bg);
+    border-bottom: 1px solid var(--bs-border-color);
+}
+#objectListContainer:not(.oi-has-open) .ix-table > thead > tr.oi-attr-head-row {
+    display: none;
+}
+.oi-attrs-head-table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
+    margin: 0;
+}
+/* Override the outer .ix-table header styling: these labels are static. */
+.oi-attrs-head-table > thead > tr > th {
+    position: static;
+    top: auto;
+    z-index: auto;
+    height: auto;
+    border: 0;
+    background: transparent;
+    padding: 4px 8px;
+    font-size: .75rem;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--bs-secondary-color);
+    text-align: left;
+    white-space: nowrap;
+}
+.oi-attrs-head-table > thead > tr > th:first-child {
+    padding-left: 12px;
+}
+
+/* ── Object member rows ────────────────────────────────────────────────────
+   One attribute carries up to a dozen small controls. The value, category and
+   type are the content; the rest wait until the row is under the pointer or
+   focused, so a resting list reads as data rather than a wall of buttons. */
+
+/* An attribute's relation, once a loud solid-dark chip. */
+.oi-relation-chip {
+    margin: 0;
+    padding: .05rem .45rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: .4rem;
+    background: var(--bs-tertiary-bg);
+    color: var(--bs-body-color);
+    font-size: .72rem;
+    font-weight: 600;
+    line-height: 1.5;
+    white-space: nowrap;
+}
+
+/* The tag / galaxy / relationship adders and the sighting controls. */
+@media (hover: hover) {
+    .oi-attrs-table .attr-add-tag-btn,
+    .oi-attrs-table .attr-add-relationship-btn,
+    .oi-attrs-table .attr-add-galaxy-btn,
+    .oi-attrs-table .attr-add-galaxy-relationship-btn,
+    .oi-attrs-table .sighting-add,
+    .oi-attrs-table .sighting-more {
+        opacity: 0;
+        transition: opacity .12s ease;
+    }
+    .oi-attrs-table tbody tr:hover :is(
+        .attr-add-tag-btn, .attr-add-relationship-btn,
+        .attr-add-galaxy-btn, .attr-add-galaxy-relationship-btn,
+        .sighting-add, .sighting-more
+    ),
+    .oi-attrs-table tbody tr:focus-within :is(
+        .attr-add-tag-btn, .attr-add-relationship-btn,
+        .attr-add-galaxy-btn, .attr-add-galaxy-relationship-btn,
+        .sighting-add, .sighting-more
+    ) {
+        opacity: 1;
+    }
+}
+
+/* The IDS and correlation toggles, at the row's own text size. Correlation is
+   on for most attributes, so it stays quiet; the disabled state reads. */
+.oi-attrs-table .ids-shield-toggle i,
+.oi-attrs-table .correlate-toggle i {
+    font-size: 1em;
+}
+.oi-attrs-table .correlate-toggle .fa-link {
+    color: var(--bs-secondary-color) !important;
+}
+.oi-attrs-table .correlate-toggle .fa-link-slash {
+    color: var(--bs-warning-text-emphasis) !important;
+}
+
+/* The sighting counts, a little tighter. */
+.oi-attrs-table .sighting-counts .badge {
+    font-size: .68rem;
 }
 .oi-card {
     overflow: hidden;

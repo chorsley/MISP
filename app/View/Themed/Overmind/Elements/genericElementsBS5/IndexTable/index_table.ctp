@@ -119,7 +119,8 @@ foreach ($data['data'] as $k => $data_row) {
             [
                 'fields' => $tableFields,
                 'paginator' => $Paginator,
-                'actions' => !empty($data['actions'])
+                'actions' => !empty($data['actions']),
+                'extra' => $data['header_extra'] ?? '',
             ]
         ); ?>
 

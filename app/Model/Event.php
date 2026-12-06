@@ -4116,9 +4116,11 @@ class Event extends AppModel
             $flat[$obj['id']] = $obj;
         }
 
-        $fieldOrder = $this->Object->fieldOrderByTemplate(
-            array_column($flat, 'template_uuid')
-        );
+        // The member rank of each object's template, resolved by uuid or, where
+        // that template is not installed here, by name. The rank puts the
+        // highest ui-priority member first — the value the collapsed row
+        // previews and the order its attributes open in.
+        $templateRanks = $this->Object->fieldOrderForObjects($flat);
 
         // Fetch attributes for these objects with ACL, in the deleted scope
         // settled above.
@@ -4270,17 +4272,21 @@ class Event extends AppModel
                         $proposalsByAttr[$attr['id']] ?? [];
                 }
                 unset($attr);
-                // Highest ui-priority first else keeps the alphabetical order
-                $rank = $fieldOrder[$obj['template_uuid']] ?? [];
-                if (!empty($rank)) {
-                    usort(
-                        $attrsByObject[$objId],
-                        function ($a, $b) use ($rank) {
-                            return ($rank[$a['object_relation']] ?? PHP_INT_MAX)
-                                <=> ($rank[$b['object_relation']] ?? PHP_INT_MAX);
-                        }
-                    );
-                }
+                // Highest ui-priority first; ties and templates that do not
+                // resolve locally fall back to creation order, which for a
+                // template-built object is the template's own order. The
+                // alphabetical relation the query returns would instead lead an
+                // ip-port with its port, so the same object read differently
+                // depending on whether its template was installed here.
+                $rank = $templateRanks[$objId] ?? [];
+                usort(
+                    $attrsByObject[$objId],
+                    function ($a, $b) use ($rank) {
+                        $byRank = ($rank[$a['object_relation']] ?? PHP_INT_MAX)
+                            <=> ($rank[$b['object_relation']] ?? PHP_INT_MAX);
+                        return $byRank !== 0 ? $byRank : ($a['id'] <=> $b['id']);
+                    }
+                );
                 $obj['Attribute'] = $attrsByObject[$objId];
             }
         }

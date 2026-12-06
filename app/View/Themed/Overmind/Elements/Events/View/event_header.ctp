@@ -293,15 +293,17 @@ $ownership = $ownership ?? [];
         <div class="eh-details">
             <div class="collapse" id="eh-details">
                 <div class="eh-details-body">
+                    <?php /* The record's identity on a line of its own, so the
+                             three groups below read as one uniform sheet. */ ?>
+                    <div class="eh-details-identity">
+                        <?= $this->element('genericElementsBS5/Badges/identity_pill', [
+                            'id' => $eventId,
+                            'uuid' => $eventUuid,
+                        ]) ?>
+                    </div>
                     <div class="eh-details-grid">
                         <section class="eh-details-section">
                             <h2 class="eh-details-label"><?= __('Identity') ?></h2>
-                            <div class="mb-2">
-                                <?= $this->element('genericElementsBS5/Badges/identity_pill', [
-                                    'id' => $eventId,
-                                    'uuid' => $eventUuid,
-                                ]) ?>
-                            </div>
                             <dl class="eh-dl">
                                 <dt><?= __('Creator') ?></dt>
                                 <dd>

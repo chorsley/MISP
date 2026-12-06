@@ -175,6 +175,16 @@ foreach ($rows as $row) {
     }
 }
 
+// Whether any object starts open: the shared attribute header is drawn with the
+// page, so it is not flashed in after the script has run.
+$anyOpen = false;
+foreach ($rows as $row) {
+    if ($row['open']) {
+        $anyOpen = true;
+        break;
+    }
+}
+
 // The objects index's columns, less the event and its creator org.
 $fields = [
     [
@@ -310,10 +320,108 @@ $hasFilters = !empty(array_diff_key(
     $namedParams,
     array_flip(['extended', 'extending', 'page', 'sort', 'direction', 'limit', 'focus'])
 ));
+// Which attribute columns this page's objects actually fill. The event's
+// Objects tab drops the columns nothing fills (Related Events, Feed hits, ...),
+// so every expanded object shares one grid that fits without sideways scroll;
+// a column carrying a control stays even when empty.
+$attrFill = array_fill_keys(
+    ['value', 'category', 'type', 'tags', 'galaxy', 'ids', 'correlate',
+        'related', 'feed', 'sightings', 'analyst'],
+    false
+);
+foreach ($objects as $object) {
+    foreach (($object['Attribute'] ?? []) as $attr) {
+        if (!empty($attr['value'])) {
+            $attrFill['value'] = true;
+        }
+        if (!empty($attr['category'])) {
+            $attrFill['category'] = true;
+        }
+        if (!empty($attr['type'])) {
+            $attrFill['type'] = true;
+        }
+        if (!empty($attr['AttributeTag'])) {
+            $attrFill['tags'] = true;
+        }
+        if (!empty($attr['Galaxy'])) {
+            $attrFill['galaxy'] = true;
+        }
+        if (!empty($attr['RelatedAttribute'])
+            || !empty($attr['correlation_exclusion'])
+            || !empty($attr['over_correlation'])) {
+            $attrFill['related'] = true;
+        }
+        if (!empty($attr['Feed']) || !empty($attr['Server'])) {
+            $attrFill['feed'] = true;
+        }
+        if (!empty($attr['Sighting'])) {
+            $attrFill['sightings'] = true;
+        }
+        if (!empty($attr['Note']) || !empty($attr['Opinion'])
+            || !empty($attr['Relationship']) || !empty($attr['RelationshipInbound'])) {
+            $attrFill['analyst'] = true;
+        }
+    }
+}
+$attrKeepEmpty = [
+    'value' => true, 'category' => true, 'type' => true,
+    'ids' => true, 'correlate' => true, 'analyst' => true,
+    'tags' => $canTagObj, 'galaxy' => $canTagObj,
+    'sightings' => !empty($isAclSighting),
+];
+$attrColumns = ['select'];
+foreach (array_keys($attrFill) as $column) {
+    if ($attrFill[$column] || !empty($attrKeepEmpty[$column])) {
+        $attrColumns[] = $column;
+    }
+}
+$attrColumns[] = 'actions';
+
+// The share of the width each column takes. Weights normalised to 100%, so the
+// shared header above and every object's attribute table lay out identically and
+// their columns line up down the page.
+$attrWeights = [
+    'select' => 4, 'value' => 24, 'category' => 13, 'type' => 8, 'tags' => 11,
+    'galaxy' => 11, 'ids' => 5, 'correlate' => 6, 'related' => 12, 'feed' => 12,
+    'sightings' => 13, 'analyst' => 10, 'actions' => 5,
+];
+$attrWeightSum = 0;
+foreach ($attrColumns as $column) {
+    $attrWeightSum += $attrWeights[$column] ?? 8;
+}
+$attrWeightSum = $attrWeightSum ?: 1;
+$attrWidths = [];
+foreach ($attrColumns as $column) {
+    $attrWidths[$column] = round((($attrWeights[$column] ?? 8) / $attrWeightSum) * 100, 4);
+}
+$attrLabels = [
+    'select' => '', 'value' => __('Value'), 'category' => __('Category'),
+    'type' => __('Type'), 'tags' => __('Tags'), 'galaxy' => __('Galaxy'),
+    'ids' => __('IDS'), 'correlate' => __('Correlate'),
+    'related' => __('Related Events'), 'feed' => __('Feed hits'),
+    'sightings' => __('Sightings'), 'analyst' => __('Analyst data'),
+    'actions' => __('Actions'),
+];
+
+// One shared attribute header, drawn over the objects' list, instead of a
+// header repeated inside every expanded object.
+$attrHeadHtml = '';
+if (!empty($objects) && count($attrColumns) > 2) {
+    $attrHeadHtml = '<tr class="oi-attr-head-row"><th class="oi-attr-head-cell" colspan="'
+        . (int)$columnCount . '">'
+        . $this->element('Objects/object_attribute_head', [
+            'cols' => $attrColumns,
+            'widths' => $attrWidths,
+            'labels' => $attrLabels,
+        ])
+        . '</th></tr>';
+}
+
 $indexData = ['data' => [
     'data' => $rows,
     'fields' => $fields,
     'table_class' => 'oi-table',
+    'header_extra' => $attrHeadHtml,
     'card_element' => 'Objects/index_card_tile',
     'cards_per_row' => ['' => 1, 'lg' => 2, 'xxl' => 3],
     'empty_message' => $hasFilters
@@ -351,7 +459,7 @@ $indexData = ['data' => [
         ]);
     },
     // The attribute table under each object, open or not.
-    'row_after_callable' => function ($row) use ($columnCount, $_mayGraph, $_enrichmentEnabled, $_cortexEnabled) {
+    'row_after_callable' => function ($row) use ($columnCount, $_mayGraph, $_enrichmentEnabled, $_cortexEnabled, $attrColumns, $attrWidths) {
         return $this->element('Objects/object_index_detail', [
             'object' => $row['Object'],
             'ctx' => $row['ctx'],
@@ -359,12 +467,14 @@ $indexData = ['data' => [
             'mayGraph' => $_mayGraph,
             'enrichmentEnabled' => $_enrichmentEnabled,
             'cortexEnabled' => $_cortexEnabled,
+            'attrColumns' => $attrColumns,
+            'attrWidths' => $attrWidths,
         ]);
     },
 ]];
 ?>
 
-<div id="objectListContainer" class="container-fluid px-0" data-ifp-scope="<?= h($objectsUrl) ?>">
+<div id="objectListContainer" class="container-fluid px-0<?= $anyOpen ? ' oi-has-open' : '' ?>" data-ifp-scope="<?= h($objectsUrl) ?>">
 
     <!-- ── Filter bar, as the scaffold draws it ──── -->
     <div class="ifp-card">
@@ -614,6 +724,16 @@ $indexData = ['data' => [
         });
     }
 
+    // The single shared attribute header has something to label only while an
+    // object is open.
+    function updateAttrHead() {
+        var root = objScope().querySelector('#objectListContainer');
+        if (root) {
+            root.classList.toggle('oi-has-open',
+                !!root.querySelector('.oi-detail:not([hidden])'));
+        }
+    }
+
     // The open objects survive a reload of the event view — a modal form
     // (adding a note, editing an attribute) comes back through a full page
     // load. Kept per event, for this browser tab only.
@@ -634,15 +754,18 @@ $indexData = ['data' => [
             if (e.detail.open) ids.push(id);
             writeOpenObjects(ids);
             setObjectOpen(id, e.detail.open);
+            updateAttrHead();
         });
     }
     readOpenObjects().forEach(function (id) { setObjectOpen(id, true); });
+    updateAttrHead();
 
     [['.obj-expand-all', true], ['.obj-collapse-all', false]].forEach(function (pair) {
         var btn = (container || document).querySelector(pair[0]);
         if (!btn) return;
         btn.addEventListener('click', function () {
             setAllObjectsExpanded(pair[1]);
+            updateAttrHead();
         });
     });
 

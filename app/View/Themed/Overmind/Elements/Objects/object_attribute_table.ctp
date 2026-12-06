@@ -13,6 +13,15 @@
  *   readonly           bool   for a page that has not loaded the attribute's
  *                             event: no selection box and no action menu, the
  *                             IDS and correlation states without their toggles
+ *   attrColumns        array  optional: which columns to draw, in order. Lets
+ *                             the event's Objects tab drop the columns its
+ *                             attributes leave empty so every expanded object
+ *                             shares one grid. Absent: every column.
+ *   attrWidths         array  optional: column key => width %, so the tables
+ *                             lay out identically and line up down the page.
+ *                             Absent: derived from attrColumns.
+ *   omitHeader         bool   skip the per-object header row, for a caller that
+ *                             draws a single shared header over them instead.
  *
  * Read from the view: $baseurl, $me.
  */
@@ -22,31 +31,69 @@ $mayGraph = !empty($mayGraph);
 $enrichmentEnabled = !empty($enrichmentEnabled);
 $cortexEnabled = !empty($cortexEnabled);
 $readonly = !empty($readonly);
+
+/*
+ * The columns, in order, and the share of the width each takes. The widths are
+ * weights normalised to 100% so every table lays out the same and their columns
+ * line up; the caller may hand its own so the shared header matches too.
+ */
+$allCols = ['select', 'value', 'category', 'type', 'tags', 'galaxy', 'ids',
+    'correlate', 'related', 'feed', 'sightings', 'analyst', 'actions'];
+$cols = !empty($attrColumns)
+    ? array_values(array_intersect($allCols, (array)$attrColumns))
+    : $allCols;
+if ($readonly) {
+    $cols = array_values(array_diff($cols, ['select', 'actions']));
+}
+if (empty($attrWidths)) {
+    $weights = [
+        'select' => 4, 'value' => 24, 'category' => 13, 'type' => 8, 'tags' => 11,
+        'galaxy' => 11, 'ids' => 5, 'correlate' => 6, 'related' => 12, 'feed' => 12,
+        'sightings' => 13, 'analyst' => 10, 'actions' => 5,
+    ];
+    $sum = 0;
+    foreach ($cols as $col) {
+        $sum += $weights[$col] ?? 8;
+    }
+    $sum = $sum ?: 1;
+    $attrWidths = [];
+    foreach ($cols as $col) {
+        $attrWidths[$col] = round((($weights[$col] ?? 8) / $sum) * 100, 4);
+    }
+}
+$has = array_flip($cols);
+// A fixed column layout — and the colgroup that pins it — is only for a table
+// that shares a grid with others (the event's Objects tab). A lone table keeps
+// the auto layout it had, which lets a narrow card scroll rather than squeeze.
+$fixed = !empty($attrColumns) || !empty($attrWidths) || !empty($omitHeader);
+$labels = [
+    'select' => '', 'value' => __('Value'), 'category' => __('Category'),
+    'type' => __('Type'), 'tags' => __('Tags'), 'galaxy' => __('Galaxy'),
+    'ids' => __('IDS'), 'correlate' => __('Correlate'),
+    'related' => __('Related Events'), 'feed' => __('Feed hits'),
+    'sightings' => __('Sightings'), 'analyst' => __('Analyst data'),
+    'actions' => __('Actions'),
+];
 ?>
 <?php if (!empty($attrs)): ?>
 <div class="table-responsive">
-    <table class="table table-hover align-middle mb-0 ix-table">
+    <table class="table table-hover align-middle mb-0 ix-table oi-attrs-table<?= $fixed ? ' oi-attrs-table--fixed' : '' ?>">
+        <?php if ($fixed): ?>
+        <colgroup>
+            <?php foreach ($cols as $col): ?>
+                <col class="oi-c-<?= h($col) ?>" style="width:<?= $attrWidths[$col] ?>%">
+            <?php endforeach; ?>
+        </colgroup>
+        <?php endif; ?>
+        <?php if (empty($omitHeader)): ?>
         <thead>
             <tr>
-                <?php if (!$readonly): ?>
-                <th></th>
-                <?php endif; ?>
-                <th><?= __('Value') ?></th>
-                <th><?= __('Category') ?></th>
-                <th><?= __('Type') ?></th>
-                <th><?= __('Tags') ?></th>
-                <th><?= __('Galaxy') ?></th>
-                <th><?= __('IDS') ?></th>
-                <th><?= __('Correlate') ?></th>
-                <th><?= __('Related Events') ?></th>
-                <th><?= __('Feed hits') ?></th>
-                <th><?= __('Sightings') ?></th>
-                <th><?= __('Analyst data') ?></th>
-                <?php if (!$readonly): ?>
-                <th class="me-2"><?= __('Actions') ?></th>
-                <?php endif; ?>
+                <?php foreach ($cols as $col): ?>
+                    <th<?= $col === 'actions' ? ' class="me-2"' : '' ?>><?= $labels[$col] ?></th>
+                <?php endforeach; ?>
             </tr>
         </thead>
+        <?php endif; ?>
         <tbody>
         <?php foreach (
             $attrs as $attr
@@ -57,7 +104,7 @@ $readonly = !empty($readonly);
             ): ?> class="ov-attr-deleted"<?php
             endif; ?>>
 
-                <?php if (!$readonly): ?>
+                <?php if (isset($has['select'])): ?>
                 <!-- Checkbox -->
                 <td>
                     <div class="d-inline-flex align-items-center
@@ -77,6 +124,7 @@ $readonly = !empty($readonly);
                 </td>
                 <?php endif; ?>
 
+                <?php if (isset($has['value'])): ?>
                 <!-- Value: distribution badge + value + comment via attribute_value -->
                 <td class="text-break">
                     <?php echo $this->element(
@@ -87,7 +135,9 @@ $readonly = !empty($readonly);
                         ]
                     ); ?>
                 </td>
+                <?php endif; ?>
 
+                <?php if (isset($has['category'])): ?>
                 <!-- Category + Relation (merged) -->
                 <td>
                     <div class="d-flex align-items-center gap-1">
@@ -96,17 +146,13 @@ $readonly = !empty($readonly);
                             ['category' => $attr['category'] ?? '']
                         ); ?>
                         <?php if (!empty($attr['object_relation'])): ?>
-                            <span class="d-inline-flex align-items-center">
-                                <p class="border border-dark rounded p-1 mb-0
-                                           bg-dark text-white"
-                                   style="font-size:inherit;">
-                                    <?= h($attr['object_relation']) ?>
-                                </p>
-                            </span>
+                            <span class="oi-relation-chip"><?= h($attr['object_relation']) ?></span>
                         <?php endif; ?>
                     </div>
                 </td>
+                <?php endif; ?>
 
+                <?php if (isset($has['type'])): ?>
                 <!-- Type -->
                 <td>
                     <?php echo $this->element(
@@ -114,7 +160,9 @@ $readonly = !empty($readonly);
                         ['type' => $attr['type'] ?? '']
                     ); ?>
                 </td>
+                <?php endif; ?>
 
+                <?php if (isset($has['tags'])): ?>
                 <!-- Tags -->
                 <td>
                     <?php echo $this->element(
@@ -132,8 +180,10 @@ $readonly = !empty($readonly);
                         ]
                     ); ?>
                 </td>
+                <?php endif; ?>
 
 
+                <?php if (isset($has['galaxy'])): ?>
                 <!-- Galaxies -->
                 <td>
                     <?php echo $this->element(
@@ -151,7 +201,9 @@ $readonly = !empty($readonly);
                         ]
                     ); ?>
                 </td>
+                <?php endif; ?>
 
+                <?php if (isset($has['ids'])): ?>
                 <!-- IDS (interactive via ids.ctp) -->
                 <td class="text-center">
                     <?php echo $this->element(
@@ -162,7 +214,9 @@ $readonly = !empty($readonly);
                         ]
                     ); ?>
                 </td>
+                <?php endif; ?>
 
+                <?php if (isset($has['correlate'])): ?>
                 <!-- Correlate (interactive via correlate.ctp) -->
                 <td class="text-center">
                     <?php echo $this->element(
@@ -173,7 +227,9 @@ $readonly = !empty($readonly);
                         ]
                     ); ?>
                 </td>
+                <?php endif; ?>
 
+                <?php if (isset($has['related'])): ?>
                 <!-- Related Events -->
                 <td>
                     <?php echo $this->element(
@@ -184,7 +240,9 @@ $readonly = !empty($readonly);
                         ]
                     ); ?>
                 </td>
+                <?php endif; ?>
 
+                <?php if (isset($has['feed'])): ?>
                 <!-- Feed Hits -->
                 <td>
                     <?php echo $this->element(
@@ -195,7 +253,9 @@ $readonly = !empty($readonly);
                         ]
                     ); ?>
                 </td>
+                <?php endif; ?>
 
+                <?php if (isset($has['sightings'])): ?>
                 <!-- Sightings -->
                 <td>
                     <?php echo $this->element(
@@ -211,7 +271,9 @@ $readonly = !empty($readonly);
                         ]
                     ); ?>
                 </td>
+                <?php endif; ?>
 
+                <?php if (isset($has['analyst'])): ?>
                 <!-- Analyst data -->
                 <td>
                     <?= $this->element(
@@ -228,8 +290,9 @@ $readonly = !empty($readonly);
                         ]
                     ) ?>
                 </td>
+                <?php endif; ?>
 
-                <?php if (!$readonly): ?>
+                <?php if (isset($has['actions'])): ?>
                 <!-- Actions (3-dots dropdown) -->
                 <td class="pe-3">
                     <div class="d-inline-flex align-items-center

@@ -12,6 +12,8 @@
  *   mayGraph           bool   may add to a workspace
  *   enrichmentEnabled  bool   Plugin.Enrichment_services_enable
  *   cortexEnabled      bool   Plugin.Cortex_services_enable
+ *   attrColumns        array  optional: the columns its attribute table draws
+ *   attrWidths         array  optional: column key => width %
  *
  * Read from the view: $baseurl, $me, $extensionEvents.
  */
@@ -27,6 +29,10 @@ $uuid = (string)($object['uuid'] ?? '');
                 'mayGraph' => $mayGraph ?? false,
                 'enrichmentEnabled' => $enrichmentEnabled ?? false,
                 'cortexEnabled' => $cortexEnabled ?? false,
+                'attrColumns' => $attrColumns ?? null,
+                'attrWidths' => $attrWidths ?? null,
+                // The tab draws one shared header over every object's grid.
+                'omitHeader' => true,
             ]) ?>
             <div class="oi-card-foot">
                 <span class="oi-card-uuid">

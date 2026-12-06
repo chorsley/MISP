@@ -908,14 +908,17 @@ class MispObject extends AppModel
             ],
             'order' => ['Attribute.object_relation' => 'ASC', 'Attribute.id' => 'ASC'],
         ]);
-        $templateOf = Hash::combine($rows, '{n}.Object.id', '{n}.Object.template_uuid');
-        $rank = $this->fieldOrderByTemplate(array_values($templateOf));
+        $objectsForRank = [];
+        foreach ($rows as $row) {
+            $objectsForRank[(int)$row['Object']['id']] = $row['Object'];
+        }
+        $templateRanks = $this->fieldOrderForObjects($objectsForRank);
 
         $out = [];
         foreach ($attributes as $attribute) {
             $a = $attribute['Attribute'];
             $id = (int)$a['object_id'];
-            $order = $rank[$templateOf[$id] ?? ''] ?? [];
+            $order = $templateRanks[$id] ?? [];
             $score = $order[$a['object_relation']] ?? PHP_INT_MAX;
             if (!isset($out[$id])) {
                 $out[$id] = ['count' => 0, 'headline' => null, 'score' => PHP_INT_MAX];
@@ -1345,40 +1348,44 @@ class MispObject extends AppModel
     }
 
     /**
-     * Reorder each object's attributes the way its template means them to be
-     * read, in place.
+     * The rank map of each object's template, resolving a template by the
+     * object's `template_uuid` and — where that template is not installed here,
+     * or the object carries no uuid — by its `name`.
      *
-     * Module, import and merge results arrive in whatever order the producer
-     * built them in, which is usually alphabetical: an
-     * `original-imported-file` then leads with `imported-sample` although the
-     * template puts `format` first. The object card in the event view already
-     * reads fieldOrderByTemplate(); this gives the same order to the screens
-     * that review an object before it exists.
+     * An event synced from an instance whose template set differs would
+     * otherwise order an ip-port's members alphabetically (dst-port before ip);
+     * resolving by name puts the highest `ui-priority` member first, which is
+     * the value the collapsed row previews.
      *
-     * An object the producer did not tag with a template_uuid is matched on
-     * its name, and one matching no installed template keeps the order it
-     * arrived in.
-     *
-     * @param array $objects Objects in the misp_standard shape, by reference
-     * @return void
+     * @param array $objects Rows with `template_uuid` and `name`
+     * @return array object key => [object_relation => rank]; [] where none
      */
-    public function sortAttributesByTemplate(array &$objects)
+    public function fieldOrderForObjects(array $objects)
     {
-        if (empty($objects)) {
-            return;
-        }
-
-        $namesToResolve = array();
+        $uuids = array();
         foreach ($objects as $object) {
-            if (empty($object['template_uuid']) && !empty($object['name'])) {
-                $namesToResolve[$object['name']] = true;
+            if (!empty($object['template_uuid'])) {
+                $uuids[] = $object['template_uuid'];
+            }
+        }
+        $order = $this->fieldOrderByTemplate($uuids);
+
+        // Objects whose uuid did not resolve locally fall back to their name.
+        $names = array();
+        foreach ($objects as $object) {
+            if (!empty($object['template_uuid'])
+                && !empty($order[$object['template_uuid']])) {
+                continue;
+            }
+            if (!empty($object['name'])) {
+                $names[$object['name']] = true;
             }
         }
         $uuidByName = array();
-        if (!empty($namesToResolve)) {
+        if (!empty($names)) {
             $rows = $this->ObjectTemplate->find('all', array(
                 'conditions' => array(
-                    'ObjectTemplate.name' => array_keys($namesToResolve),
+                    'ObjectTemplate.name' => array_keys($names),
                 ),
                 'fields' => array(
                     'ObjectTemplate.name',
@@ -1389,51 +1396,73 @@ class MispObject extends AppModel
                 // Ascending, so the last row written into the map is the newest.
                 'order' => array('ObjectTemplate.version' => 'ASC'),
             ));
+            $extra = array();
             foreach ($rows as $row) {
                 $uuidByName[$row['ObjectTemplate']['name']] =
                     $row['ObjectTemplate']['uuid'];
+                $extra[] = $row['ObjectTemplate']['uuid'];
+            }
+            if (!empty($extra)) {
+                $order = $order + $this->fieldOrderByTemplate($extra);
             }
         }
 
-        $templateUuid = function ($object) use ($uuidByName) {
-            if (!empty($object['template_uuid'])) {
-                return $object['template_uuid'];
+        $ranks = array();
+        foreach ($objects as $id => $object) {
+            $uuid = $object['template_uuid'] ?? '';
+            if ($uuid === '' || empty($order[$uuid])) {
+                $name = $object['name'] ?? '';
+                $uuid = ($name !== '' && isset($uuidByName[$name]))
+                    ? $uuidByName[$name] : '';
             }
-            if (!empty($object['name']) && isset($uuidByName[$object['name']])) {
-                return $uuidByName[$object['name']];
-            }
-            return null;
-        };
-
-        $uuids = array();
-        foreach ($objects as $object) {
-            $uuid = $templateUuid($object);
-            if ($uuid !== null) {
-                $uuids[] = $uuid;
-            }
+            $ranks[$id] = ($uuid !== '' && !empty($order[$uuid]))
+                ? $order[$uuid] : array();
         }
-        $order = $this->fieldOrderByTemplate($uuids);
-        if (empty($order)) {
+        return $ranks;
+    }
+
+    /**
+     * Reorder each object's attributes the way its template means them to be
+     * read, in place.
+     *
+     * Module, import and merge results arrive in whatever order the producer
+     * built them in, which is usually alphabetical: an
+     * `original-imported-file` then leads with `imported-sample` although the
+     * template puts `format` first. The object card in the event view already
+     * reads fieldOrderByTemplate(); this gives the same order to the screens
+     * that review an object before it exists.
+     *
+     * An object the producer did not tag with a template_uuid, or one whose
+     * template is not installed here, is matched on its name; one matching no
+     * installed template keeps the order it arrived in.
+     *
+     * @param array $objects Objects in the misp_standard shape, by reference
+     * @return void
+     */
+    public function sortAttributesByTemplate(array &$objects)
+    {
+        if (empty($objects)) {
             return;
         }
 
-        foreach ($objects as &$object) {
-            if (empty($object['Attribute']) || count($object['Attribute']) < 2) {
+        $ranks = $this->fieldOrderForObjects($objects);
+
+        foreach ($objects as $id => &$object) {
+            $rank = $ranks[$id] ?? array();
+            if (empty($rank)
+                || empty($object['Attribute'])
+                || count($object['Attribute']) < 2) {
                 continue;
             }
-            $uuid = $templateUuid($object);
-            if ($uuid === null || empty($order[$uuid])) {
-                continue;
-            }
-            $rank = $order[$uuid];
-            // usort is stable as of PHP 8, so a repeated relation and anything
-            // the template does not list keep the order they arrived in.
+            // A repeated relation and anything the template does not list fall
+            // back to creation order, so the sort is never arbitrary.
             usort($object['Attribute'], function ($a, $b) use ($rank) {
                 $left = isset($a['object_relation'], $rank[$a['object_relation']])
                     ? $rank[$a['object_relation']] : PHP_INT_MAX;
                 $right = isset($b['object_relation'], $rank[$b['object_relation']])
                     ? $rank[$b['object_relation']] : PHP_INT_MAX;
-                return $left <=> $right;
+                $byRank = $left <=> $right;
+                return $byRank !== 0 ? $byRank : (($a['id'] ?? 0) <=> ($b['id'] ?? 0));
             });
         }
         unset($object);
