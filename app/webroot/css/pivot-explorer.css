@@ -207,3 +207,42 @@
 .pe-head-bar { flex: 0 1 auto; min-width: 0; }
 .pe-head-bar:has([data-ig-bar-conflict]:not([hidden])) { flex-basis: 100%; }
 .pe-head-readonly { white-space: nowrap; }
+
+/* Bound visual height too, including explicit newlines and wide glyphs. */
+.misp-pivot-card .pe-card-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    min-width: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+.misp-pivot-card .pe-card-heading { -webkit-line-clamp: 2; }
+.misp-pivot-card .pe-card-label { -webkit-line-clamp: 6; }
+.misp-pivot-card .pe-card-comment { -webkit-line-clamp: 8; }
+
+/* Details stay inside the node box measured by Pivotick. */
+.misp-pivot-card .pe-detail-row {
+    border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    margin-top: 7px;
+    padding-top: 6px;
+    font: 400 12px/1.4 system-ui, sans-serif;
+}
+.pe-detail-row strong { display: block; opacity: .8; }
+.misp-pivot-card .pe-card-extend {
+    display: block;
+    width: calc(100% + 24px);
+    margin: 8px -12px -9px;
+    padding: 0;
+    height: 24px;
+    background: color-mix(in srgb, currentColor 7%, transparent);
+    border: 0;
+    border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+    border-radius: 0 0 7px 4px;
+    pointer-events: auto;
+    cursor: pointer;
+    font-size: 14px;
+}
+.pe-card-extend:hover, .pe-card-extend:focus-visible {
+    background: color-mix(in srgb, currentColor 18%, transparent);
+}

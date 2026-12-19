@@ -77,6 +77,10 @@
     $canModify = !empty($me['Role']['perm_site_admin']) || !empty($me['Role']['perm_modify']);
     $text = [
         'structure' => __('Structure'),
+        'extend' => __('Extend card'),
+        'collapse' => __('Collapse card'),
+        'comment' => __('Comment'),
+        'more' => __('+%s more'),
         'structureSub' => __('The event’s objects and how they reference each other'),
         'savedHead' => __('Saved graphs on this event'),
         'none' => __('None yet: Save as graph, on the canvas, keeps one.'),
