@@ -107,7 +107,7 @@
     // Behaviour lives in webroot/js/event-pivot-explorer.js, which reads its
     // config from the data-pe-* attributes on #pe-card below.
     echo $this->element('genericElements/assetLoader', [
-        'js'  => ['pivotick.iife', 'misp-pivot-nodes', 'pivot-sidebar-model', 'pivot-sidebar-view', 'pivot-explorer', 'intel-graph-bar', 'event-pivot-explorer'],
+        'js'  => ['pivotick.iife', 'misp-pivot-nodes', 'pivot-sidebar-model', 'pivot-sidebar-view', 'pivot-explorer', 'pivot-attack-flow', 'intel-graph-bar', 'event-pivot-explorer'],
         'css' => $css,
     ]);
 ?>

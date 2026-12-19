@@ -208,6 +208,18 @@
 .pe-head-bar:has([data-ig-bar-conflict]:not([hidden])) { flex-basis: 100%; }
 .pe-head-readonly { white-space: nowrap; }
 
+.pe-flow-active .pvt-physicsflyout-card,
+.pe-flow-active .pvt-physicsflyout-spacing,
+.pe-flow-active .pvt-physicsflyout-rootrow { display: none; }
+.pe-flow-controls:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+    padding: 6px 3px;
+}
+.pe-flow-controls [role="status"] { grid-column: 1 / -1; }
+.pe-flow-main .misp-pivot-card { box-shadow: inset 0 0 0 2px var(--bs-info); }
+
 /* Bound visual height too, including explicit newlines and wide glyphs. */
 .misp-pivot-card .pe-card-text {
     display: -webkit-box;

@@ -1177,6 +1177,65 @@
             card.appendChild(button);
         }
 
+        // Pivotick's collision force separates nodes, but a straight link
+        // can still cut through a third card. Use the live D3 links so that
+        // folding, filtering and pivoting change the obstacles immediately.
+        function installCardClearance(layout) {
+            var simulation = layout.getSimulation();
+            simulation.force('cardClearance', function () {
+                if (layout.getLayoutType() !== 'force') return;
+                var link = simulation.force('link');
+                if (!link) return;
+                var gap = 30;
+                var boxes = [];
+                var reach = 0;
+                simulation.nodes().forEach(function (node) {
+                    var box = node.getBorderBox && node.getBorderBox();
+                    if (!box) return;
+                    reach = Math.max(reach, Math.hypot(box.halfWidth, box.halfHeight) + gap);
+                    boxes.push({ node: node, box: box });
+                });
+                // Search only the horizontal span of each link.
+                boxes.sort(function (a, b) { return a.node.x - b.node.x; });
+                link.links().forEach(function (edge) {
+                    var a = edge.source, b = edge.target;
+                    var dx = b.x - a.x, dy = b.y - a.y;
+                    var length = Math.hypot(dx, dy);
+                    if (!length) return;
+                    var nx = -dy / length, ny = dx / length;
+                    var left = Math.min(a.x, b.x) - reach, right = Math.max(a.x, b.x) + reach;
+                    var top = Math.min(a.y, b.y) - reach, bottom = Math.max(a.y, b.y) + reach;
+                    var lo = 0, hi = boxes.length;
+                    while (lo < hi) {
+                        var mid = (lo + hi) >>> 1;
+                        if (boxes[mid].node.x < left) lo = mid + 1;
+                        else hi = mid;
+                    }
+                    for (var i = lo; i < boxes.length; i++) {
+                        var n = boxes[i].node, box = boxes[i].box;
+                        if (n.x > right) break;
+                        if (n === a || n === b || n.y < top || n.y > bottom) continue;
+                        var x = n.x - a.x, y = n.y - a.y;
+                        var t = (x * dx + y * dy) / (length * length);
+                        if (t <= 0 || t >= 1) continue;
+                        // Project the rectangle onto the link normal. Share the
+                        // correction with the endpoints, weighted by proximity.
+                        var distance = x * nx + y * ny;
+                        var overlap = Math.abs(nx) * box.halfWidth + Math.abs(ny) * box.halfHeight + gap - Math.abs(distance);
+                        if (overlap <= 0) continue;
+                        var push = Math.min(18, overlap * 0.32) * (distance < 0 ? -1 : 1);
+                        move(n, push);
+                        move(a, -push * (1 - t));
+                        move(b, -push * t);
+                    }
+                    function move(node, amount) {
+                        if (node.fx == null) node.vx += amount * nx;
+                        if (node.fy == null) node.vy += amount * ny;
+                    }
+                });
+            });
+        }
+
         function mispNodeStyles() {
             var N = window.MispPivotNodes;
             var rest = N.options({
@@ -5889,7 +5948,7 @@
                 // there, since a seed can be 20 nodes or 1,500 (D7).
                 simulation: {
                     physics:        'auto',
-                    d3LinkDistance: 200
+                    d3LinkDistance: host.cards ? 320 : 200
                 },
                 // A one-click pivot (a context-menu row, a single-pivot rim badge)
                 // lands this many new candidates without Review; more go to Review.
@@ -6100,6 +6159,12 @@
                         opts
                     );
 
+                    if (host.cards && _graph.simulation) {
+                        installCardClearance(_graph.simulation);
+                        if (window.MispAttackFlow) {
+                            _graph.on('ready', function () { window.MispAttackFlow(_graph, selectedNodes); });
+                        }
+                    }
                     if (editor) {
                         try { editor.attach(_graph); }
                         catch (e) { console.error('[pivot-explorer] editor attach failed:', e); }

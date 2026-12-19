@@ -1865,7 +1865,7 @@ test('nothing carries a pending flag any more', async () => {
 test('physics is auto, seeded by the hand-tuned link distance', async () => {
     const g = await buildGraph(ev({ Attribute: [attr({ uuid: 'e1' })] }));
     eq('both set: a d3 value alone would pin physics to manual',
-       g.opts.simulation, { physics: 'auto', d3LinkDistance: 200 });
+       g.opts.simulation, { physics: 'auto', d3LinkDistance: 320 });
 });
 
 /* ──────────── deleting an edge deletes the reference ──────────── */
