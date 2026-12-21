@@ -39,3 +39,15 @@ for (const edges of [links, cycle, [], [link('a', 'a', 'led-to')]]) {
         }
     }
 }
+
+const typed = nodes.map(n => ({ ...n, getData: () => ({ name: n.id === 'h' ? 'course-of-action' : 'custom' }) }));
+const lanes = arrange(typed, [
+    link('a', 'b', 'precedes'), link('b', 'c', 'led-to'), link('c', 'd', 'led-to'),
+    link('a', 'e', 'detected-by'), link('e', 'c', 'mitigates'),
+    link('b', 'f', 'exploits'), link('g', 'b', 'detects'), link('b', 'h', 'related-to')
+]);
+assert.equal(ids(lanes), 'abcd');
+assert.equal(lanes.items.get('e').x, lanes.items.get('b').x);
+for (const id of 'egh') assert.ok(lanes.items.get(id).y > 0);
+assert.ok(lanes.items.get('f').y < 0);
+assert.equal(ids(arrange(typed, [link('h', 'a', 'mitigates'), link('a', 'b', 'uses')])), 'hab');
