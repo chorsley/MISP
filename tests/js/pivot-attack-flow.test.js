@@ -56,18 +56,36 @@ assert.equal(ids(arrange(typed, [link('h', 'a', 'mitigates'), link('a', 'b', 'us
 const crowded = [link('a', 'b', 'led-to'), link('b', 'c', 'related-to'),
     ...Array.from('defg', id => link('c', id, 'related-to'))];
 function compact(mode, open) {
-    const layout = arrange(nodes, crowded);
-    const result = arrange.disclose(layout, mode, new Set(open ? ['b'] : []));
+    const layout = arrange(nodes, crowded, undefined, mode, new Set(open ? ['b'] : []));
     assert.equal(ids(layout), 'ab');
-    assert.ok(!result.hidden.has('h')); // disconnected
-    return result;
+    assert.ok(!layout.hidden.has('h')); // disconnected
+    return layout;
 }
 assert.equal(compact('compact', 0).hidden.size, 5);
 assert.equal(compact('compact', 1).hidden.size, 0);
 
 assert.equal(compact('all', 0).hidden.size, 0);
-assert.equal(arrange.disclose(arrange(nodes, []), 'compact', new Map()).hidden.size, 0);
-assert.equal(arrange.disclose(arrange(nodes, links), 'spine', new Map()).hidden.size, 3);
+assert.equal(arrange(nodes, [], undefined, 'compact').hidden.size, 0);
+assert.equal(arrange(nodes, links, undefined, 'spine').hidden.size, 3);
 assert.equal(compact('spine', 0).hidden.size, 5);
 assert.equal(compact('spine', 1).hidden.size, 0);
 assert.equal(compact('compact', 0).groups.get('b').length, 5);
+
+// Folding other branches keeps the spine fixed and the visible cards apart.
+for (const mode of ['compact', 'spine', 'all']) {
+    for (const expanded of [new Set(), new Set(['b', 'e'])]) {
+        const view = arrange(nodes, cycle, undefined, mode, expanded);
+        assert.deepEqual(view.path.map(step => [step.x, step.y]), plan.path.map(step => [step.x, step.y]));
+        for (const item of view.items.values()) {
+            if (view.hidden.has(item.node.id)) {
+                assert.equal(item.x, item.anchor.x);
+                assert.equal(item.y, item.anchor.y);
+                continue;
+            }
+            for (const other of view.items.values()) {
+                if (item === other || view.hidden.has(other.node.id) || item.x !== other.x) continue;
+                assert.ok(Math.abs(item.y - other.y) >= (item.height + other.height) / 2);
+            }
+        }
+    }
+}

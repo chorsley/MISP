@@ -9,7 +9,35 @@
         ['follows', -1], ['preceded-by', -1], ['caused-by', -1]
     ]);
 
-    function arrange(nodes, edges, startId) {
+    // Assign each shared neighbour once, after the main path is fixed.
+    function disclose(items, path, mode, expanded) {
+        var groups = new Map(), hidden = new Set(), queue = [];
+        if (mode === 'all' || path.length < 2) {
+            return { groups: groups, hidden: hidden };
+        }
+        items.forEach(function (item) {
+            var data = item.node.getData && item.node.getData();
+            if (item.main || (mode === 'compact' && (item.sequence || (data && data.name === 'attack-step')))) {
+                queue.push(item);
+                item.anchor = item;
+            }
+        });
+        for (var i = 0; i < queue.length; i++) {
+            var owner = queue[i];
+            owner.adjacent.forEach(function (item) {
+                if (item.anchor) return;
+                item.anchor = owner.anchor;
+                queue.push(item);
+                var key = item.anchor.node.id;
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(item);
+                if (!expanded.has(key)) hidden.add(item.node.id);
+            });
+        }
+        return { groups: groups, hidden: hidden };
+    }
+
+    function arrange(nodes, edges, startId, mode = 'all', expanded = new Set()) {
         var items = new Map();
         nodes.forEach(function (node) {
             var box = node.getBorderBox && node.getBorderBox();
@@ -216,10 +244,13 @@
             }
         });
 
+        // Keep column widths stable as groups expand, but reserve vertical
+        // space only for visible cards. Spine only packs branches tightly.
+        var view = disclose(items, path, mode, expanded);
         // Give each parallel sequence a consistent row even when the
         // neighbouring branch ends or a card expands in just one column.
         var heights = new Map(), centres = new Map();
-        if (ordered.length) {
+        if (ordered.length && mode !== 'spine') {
             items.forEach(function (item) {
                 if (item.sequence) heights.set(item.lane, Math.max(heights.get(item.lane) || 0, item.height));
             });
@@ -239,6 +270,7 @@
                 return Number(!!a.support) - Number(!!b.support) || Math.abs(a.lane) - Math.abs(b.lane);
             });
             column.forEach(function (item) {
+                if (view.hidden.has(item.node.id)) return;
                 item.x = x + width / 2;
                 if (item.main) {
                     item.y = 0;
@@ -257,7 +289,12 @@
             });
             x += width + 100;
         });
-        return { items: items, path: path };
+        view.hidden.forEach(function (id) {
+            var item = items.get(id);
+            item.x = item.anchor.x;
+            item.y = item.anchor.y;
+        });
+        return { items: items, path: path, groups: view.groups, hidden: view.hidden };
     }
 
     if (typeof module !== 'undefined' && module.exports) module.exports = arrange;
@@ -558,71 +595,6 @@
         });
     }
 
-    // Assign each shared neighbour once, after the main path is fixed.
-    function disclose(plan, mode, expanded) {
-        var groups = new Map(), hidden = new Set(), queue = [];
-        if (mode === 'all' || plan.path.length < 2) {
-            return { groups: groups, hidden: hidden };
-        }
-        plan.items.forEach(function (item) {
-            var data = item.node.getData && item.node.getData();
-            if (item.main || (mode === 'compact' && (item.sequence || (data && data.name === 'attack-step')))) {
-                queue.push(item);
-                item.anchor = item;
-            }
-        });
-        for (var i = 0; i < queue.length; i++) {
-            var owner = queue[i];
-            owner.adjacent.forEach(function (item) {
-                if (item.anchor) return;
-                item.anchor = owner.anchor;
-                queue.push(item);
-                var key = item.anchor.node.id;
-                if (!groups.has(key)) groups.set(key, []);
-                groups.get(key).push(item);
-            });
-        }
-        groups.forEach(function (items, key) {
-            if (!expanded.has(key)) items.forEach(function (item) { hidden.add(item.node.id); });
-        });
-        packVisible(plan, hidden, mode);
-        return { groups: groups, hidden: hidden };
-    }
-    arrange.disclose = disclose;
-    function packVisible(plan, hidden, mode) {
-        // Pack visible attachments against the sequence. Leave disconnected
-        // components visible, since there is no honest anchor for their count.
-        var columns = new Map();
-        plan.items.forEach(function (item) {
-            if (hidden.has(item.node.id)) return;
-            if (!columns.has(item.rank)) columns.set(item.rank, []);
-            columns.get(item.rank).push(item);
-        });
-        columns.forEach(function (items) {
-            var above = 0, below = 0;
-            items.sort(function (a, b) {
-                return Number(!a.main) - Number(!b.main) || Number(!!a.support) - Number(!!b.support)
-                    || Math.abs(a.y) - Math.abs(b.y);
-            });
-            items.forEach(function (item) {
-                if (item.main) above = below = item.height / 2 + 52;
-                else if (item.y < 0) {
-                    if (item.support || mode === 'spine') item.y = -above - item.height / 2;
-                    above = -item.y + item.height / 2 + 52;
-                } else {
-                    if (item.support || mode === 'spine') item.y = below + item.height / 2;
-                    below = item.y + item.height / 2 + 52;
-                }
-            });
-        });
-        hidden.forEach(function (id) {
-            var item = plan.items.get(id);
-            var owner = item.anchor;
-            item.x = owner.x;
-            item.y = owner.y;
-        });
-    }
-
     function install(graph, selectedNodes) {
         var root = graph.UIManager.getRootContainer();
         var layouts = root.querySelector('.pvt-physicsflyout-layouts');
@@ -638,7 +610,7 @@
         function position(selection) {
             original.call(drawer, selection);
             if (!active || !plan) return;
-            var nodes = graph.getCanvasNodes().filter(function (n) { return !folded.has(n.id); });
+            var nodes = graph.getCanvasNodes().filter(function (n) { return !plan.hidden.has(n.id); });
             var edges = graph.getDrawnEdges().filter(visibleEdge);
             var key = nodes.map(function (n) {
                 var box = n.getBorderBox() || {};
@@ -684,7 +656,7 @@
             if (!el) {
                 var selected = selectedNodes();
                 var item = selected.length === 1 && plan.items.get(selected[0].id);
-                if (item && !folded.has(item.node.id)) el = item.node.getGraphElement();
+                if (item && !plan.hidden.has(item.node.id)) el = item.node.getGraphElement();
             }
             if (el === hovered) return;
             clearFocus();
@@ -716,29 +688,28 @@
         controls.className = 'pe-flow-controls';
         controls.hidden = true;
         layouts.after(controls);
-        var previous = new Map(), origins = new Map();
         // FLIP only the SVG presentation. The renderer retains final
         // coordinates for routing, picking and subsequent pointer drags.
-        function animateLayout() {
-            var next = new Map(), nextOrigins = new Map(), changed = false;
-            var motion = previous.size && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        function animateLayout(previous) {
+            if (!previous || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            var changed = false;
+            function visibleBefore(id) {
+                return !previous.hidden.has(id) && previous.items.get(id);
+            }
             plan.items.forEach(function (item, id) {
+                if (plan.hidden.has(id)) return;
                 var el = item.node.getGraphElement();
-                if (folded.has(id)) {
-                    nextOrigins.set(id, item.anchor);
-                    return;
-                }
-                next.set(id, item);
-                if (!el || !motion) return;
-                var prior = previous.get(id);
-                var from = prior || origins.get(id) || item.adjacent.map(function (n) {
-                    return previous.get(n.node.id);
+                if (!el) return;
+                var prior = visibleBefore(id);
+                // Folded cards already have the coordinates of their anchor.
+                var from = previous.items.get(id) || item.adjacent.map(function (n) {
+                    return visibleBefore(n.node.id);
                 }).find(Boolean);
                 if (!prior) {
                     var source = graph.simplify.getOpenGroupNodes().find(function (group) {
-                        return previous.has(group.id) && group.info.members.some(function (member) { return member.id === id; });
+                        return visibleBefore(group.id) && group.info.members.some(function (member) { return member.id === id; });
                     });
-                    if (source) from = previous.get(source.id);
+                    if (source) from = visibleBefore(source.id);
                 }
                 if (!from) from = item;
                 var dx = from.x - item.x, dy = from.y - item.y;
@@ -750,7 +721,7 @@
                 anim.addEventListener('endEvent', function () { anim.remove(); }, { once: true });
                 anim.beginElement();
                 if (!prior) el.animate([{ opacity: 0 }, { opacity: 1 }], 290);
-                if (prior && prior.height !== item.height && item.height > prior.height) {
+                if (prior && item.height > prior.height) {
                     var inset = 50 * (1 - prior.height / item.height);
                     el.animate([{ clipPath: 'inset(' + inset + '% 0) fill-box' }, { clipPath: 'inset(0) fill-box' }], 260);
                 }
@@ -758,17 +729,15 @@
             if (changed) root.querySelectorAll('.pvt-edge-group:not(.pe-flow-folded)').forEach(function (el) {
                 el.animate([{ opacity: .12 }, { opacity: 1 }], 330);
             });
-            previous = next;
-            origins = nextOrigins;
         }
-        var mode = 'compact', expanded = new Map(), folded = new Set();
+        var expanded = new Map();
         // Restore only Simplify groups opened by a count in this layout.
         function collapse(id) {
             expanded.get(id).forEach(function (group) { graph.simplify.close(group); });
             expanded.delete(id);
         }
         function collapseAll() {
-            expanded.forEach(function (groups, id) { collapse(id); });
+            for (var id of expanded.keys()) collapse(id);
         }
         var detail = document.createElement('select');
         detail.className = 'pe-flow-detail';
@@ -777,13 +746,12 @@
             detail.add(new Option(pair[1], pair[0]));
         });
         detail.addEventListener('change', function () {
-            mode = detail.value;
             collapseAll();
             draw();
         });
         controls.appendChild(detail);
         function visibleEdge(edge) {
-            return !folded.has(edge.from.id) && !folded.has(edge.to.id);
+            return !plan.hidden.has(edge.from.id) && !plan.hidden.has(edge.to.id);
         }
         function clearGroups() {
             root.querySelectorAll('.pe-flow-count').forEach(function (el) { el.remove(); });
@@ -906,9 +874,8 @@
             clearFocus();
             signature = null;
             clearGroups();
-            plan = arrange(graph.getCanvasNodes(), graph.getDrawnEdges(), startId);
-            var view = disclose(plan, mode, expanded);
-            folded = view.hidden;
+            var previous = plan;
+            plan = arrange(graph.getCanvasNodes(), graph.getDrawnEdges(), startId, detail.value, expanded);
             plan.items.forEach(function (item) {
                 var node = item.node;
                 node.x = item.x;
@@ -916,7 +883,7 @@
                 node.vx = node.vy = 0;
                 var element = node.getGraphElement();
                 if (element) {
-                    element.classList.toggle('pe-flow-folded', folded.has(node.id));
+                    element.classList.toggle('pe-flow-folded', plan.hidden.has(node.id));
                     element.classList.toggle('pe-flow-main', !!item.main);
                 }
             });
@@ -931,13 +898,13 @@
             });
             graph.nextTick();
             zoomDetail();
-            animateLayout();
+            animateLayout(previous);
             trace(null);
-            view.groups.forEach(function (members, key) {
-                if (!folded.has(key)) badge(plan.items.get(key), members);
+            plan.groups.forEach(function (members, key) {
+                badge(plan.items.get(key), members);
             });
             if (plan.path.length < 2) hint.textContent = 'No directed path found. Showing grouped records.';
-            else hint.textContent = folded.size ? folded.size + ' grouped · Click a count to expand' : '';
+            else hint.textContent = plan.hidden.size ? plan.hidden.size + ' grouped · Click a count to expand' : '';
         }
         function focus(fit) {
             var first = plan.path[0] || plan.items.values().next().value;
@@ -964,9 +931,7 @@
             zoomWatch.disconnect();
             root.classList.remove('pe-flow-zoomed-out');
             clearGroups();
-            previous.clear();
-            origins.clear();
-            folded.clear();
+            plan = null;
             collapseAll();
             cancelAnimationFrame(decorationFrame);
             clearBridges(root);
