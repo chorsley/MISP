@@ -125,6 +125,52 @@
         }
         finished.forEach(function (item) { branch(item, 1); });
 
+        // Keep each chain intact. Exchange entire tracks only if that
+        // removes inversions between consecutive columns. Shared forks
+        // aren't crossings. Never move a track through the spine.
+        var spans = new Map(), lanes = new Set();
+        items.forEach(function (a) {
+            if (a.lane) lanes.add(a.lane);
+            a.next.forEach(function (b) {
+                if (b.rank !== a.rank + 1) return;
+                if (!spans.has(a.rank)) spans.set(a.rank, []);
+                spans.get(a.rank).push([a, b]);
+            });
+        });
+        var order = new Map();
+        lanes.forEach(function (lane) { order.set(lane, lane); });
+        order.set(0, 0);
+        function inversions() {
+            var count = 0;
+            spans.forEach(function (links) {
+                for (var i = 0; i < links.length; i++) {
+                    for (var j = 0; j < i; j++) {
+                        var a = links[i], b = links[j];
+                        if ((order.get(a[0].lane) - order.get(b[0].lane)) *
+                            (order.get(a[1].lane) - order.get(b[1].lane)) < 0) count++;
+                    }
+                }
+            });
+            return count;
+        }
+        if (lanes.size <= 24 && links.length < 300) {
+            var score = inversions();
+            lanes.forEach(function (a) {
+                lanes.forEach(function (b) {
+                    if (!score || a >= b || a * b < 0) return;
+                    var x = order.get(a), y = order.get(b);
+                    order.set(a, y);
+                    order.set(b, x);
+                    var candidate = inversions();
+                    if (candidate < score) score = candidate;
+                    else { order.set(a, x); order.set(b, y); }
+                });
+            });
+            items.forEach(function (item) {
+                if (item.lane) item.lane = order.get(item.lane);
+            });
+        }
+
         // Breadth-first attachment keeps multi-hop evidence by its nearest
         // sequence step. Pack disconnected records separately below the flow.
         for (var j = 0; j < queue.length; j++) {
@@ -248,11 +294,26 @@
             });
             return values;
         }
-        edges.forEach(function (edge) {
+        // Reserve straight links first, then route long forks before short ones.
+        function priority(edge) {
+            var a = lookup.get(edge.from.id), b = lookup.get(edge.to.id);
+            if (!a || !b) return 0;
+            if (a.y === b.y || a.x === b.x) return 1e6;
+            return (relationshipRole(edge) === 'branch' ? 1e5 : 0) + Math.abs(a.y - b.y);
+        }
+        edges.slice().sort(function (a, b) { return priority(b) - priority(a); }).forEach(function (edge) {
             var s = lookup.get(edge.from.id), t = lookup.get(edge.to.id);
             if (!s || !t || s === t) return;
             var a = [s.x, s.y], b = [t.x, t.y];
-            if (!blocked(a, b, s, t)) return;
+            var fork = s.x !== t.x && s.y !== t.y && relationshipRole(edge) === 'branch';
+            if (!fork && !blocked(a, b, s, t)) {
+                if (s.x === t.x || s.y === t.y) {
+                    var axis = s.y === t.y ? 0 : 1;
+                    var pad = axis ? s.h : s.w;
+                    used.push([axis, a[1-axis], Math.min(a[axis], b[axis])+pad, Math.max(a[axis], b[axis])-pad]);
+                }
+                return;
+            }
             var best, cost = Infinity;
             function consider(points) {
                 var score = points.length * 34, segments = [], label, longest = -Infinity;
@@ -273,6 +334,8 @@
                     var axis = dx ? 0 : 1;
                     var seg = [axis, p[1-axis], Math.min(p[axis], q[axis]), Math.max(p[axis], q[axis])];
                     used.forEach(function (other) {
+                        if (other[0] !== axis && other[1] > seg[2] && other[1] < seg[3]
+                            && seg[1] > other[2] && seg[1] < other[3]) score += 300;
                         if (other[0] === axis && Math.abs(other[1] - seg[1]) < 9
                             && Math.min(other[3], seg[3]) > Math.max(other[2], seg[2])) score += 160;
                     });
@@ -287,6 +350,15 @@
                     cost = score;
                     best = { points: points, segments: segments, label: label };
                 }
+            }
+            // Outer forks run on the far side of the port bank. Inner
+            // forks peel off earlier, without crossing the outer tracks.
+            if (fork && s.w >= 70) {
+                var bank = [s.n.id, 'fork', Math.sign(t.y-s.y), Math.sign(t.x-s.x)].join(':');
+                var slot = ports.get(bank) || 0;
+                var shift = Math.sign(t.x-s.x) * Math.min(slot * 14, s.w-16);
+                ports.set(bank, slot+1);
+                consider([[s.x+shift,s.y], [s.x+shift,t.y], b]);
             }
             var sx = tracks(s, 'x'), tx = tracks(t, 'x');
             var sy = tracks(s, 'y'), ty = tracks(t, 'y');
@@ -316,8 +388,8 @@
                 end[axis] += shift * sign;
                 near[axis] += shift * sign;
             }
-            offsetPort(s, pts[0], pts[1], pts[2]);
-            offsetPort(t, pts[pts.length-1], pts[pts.length-2], pts[pts.length-3]);
+            if (pts.length > 3) offsetPort(s, pts[0], pts[1], pts[2]);
+            if (pts.length > 3) offsetPort(t, pts[pts.length-1], pts[pts.length-2], pts[pts.length-3]);
             path = 'M' + pts[0];
             // Centre vertical labels in a gap between rows.
             var x = best.label[0], y = best.label[1];
@@ -486,6 +558,71 @@
         });
     }
 
+    // Assign each shared neighbour once, after the main path is fixed.
+    function disclose(plan, mode, expanded) {
+        var groups = new Map(), hidden = new Set(), queue = [];
+        if (mode === 'all' || plan.path.length < 2) {
+            return { groups: groups, hidden: hidden };
+        }
+        plan.items.forEach(function (item) {
+            var data = item.node.getData && item.node.getData();
+            if (item.main || (mode === 'compact' && (item.sequence || (data && data.name === 'attack-step')))) {
+                queue.push(item);
+                item.anchor = item;
+            }
+        });
+        for (var i = 0; i < queue.length; i++) {
+            var owner = queue[i];
+            owner.adjacent.forEach(function (item) {
+                if (item.anchor) return;
+                item.anchor = owner.anchor;
+                queue.push(item);
+                var key = item.anchor.node.id;
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(item);
+            });
+        }
+        groups.forEach(function (items, key) {
+            if (!expanded.has(key)) items.forEach(function (item) { hidden.add(item.node.id); });
+        });
+        packVisible(plan, hidden, mode);
+        return { groups: groups, hidden: hidden };
+    }
+    arrange.disclose = disclose;
+    function packVisible(plan, hidden, mode) {
+        // Pack visible attachments against the sequence. Leave disconnected
+        // components visible, since there is no honest anchor for their count.
+        var columns = new Map();
+        plan.items.forEach(function (item) {
+            if (hidden.has(item.node.id)) return;
+            if (!columns.has(item.rank)) columns.set(item.rank, []);
+            columns.get(item.rank).push(item);
+        });
+        columns.forEach(function (items) {
+            var above = 0, below = 0;
+            items.sort(function (a, b) {
+                return Number(!a.main) - Number(!b.main) || Number(!!a.support) - Number(!!b.support)
+                    || Math.abs(a.y) - Math.abs(b.y);
+            });
+            items.forEach(function (item) {
+                if (item.main) above = below = item.height / 2 + 52;
+                else if (item.y < 0) {
+                    if (item.support || mode === 'spine') item.y = -above - item.height / 2;
+                    above = -item.y + item.height / 2 + 52;
+                } else {
+                    if (item.support || mode === 'spine') item.y = below + item.height / 2;
+                    below = item.y + item.height / 2 + 52;
+                }
+            });
+        });
+        hidden.forEach(function (id) {
+            var item = plan.items.get(id);
+            var owner = item.anchor;
+            item.x = owner.x;
+            item.y = owner.y;
+        });
+    }
+
     function install(graph, selectedNodes) {
         var root = graph.UIManager.getRootContainer();
         var layouts = root.querySelector('.pvt-physicsflyout-layouts');
@@ -501,7 +638,8 @@
         function position(selection) {
             original.call(drawer, selection);
             if (!active || !plan) return;
-            var nodes = graph.getCanvasNodes(), edges = graph.getDrawnEdges();
+            var nodes = graph.getCanvasNodes().filter(function (n) { return !folded.has(n.id); });
+            var edges = graph.getDrawnEdges().filter(visibleEdge);
             var key = nodes.map(function (n) {
                 var box = n.getBorderBox() || {};
                 return [n.id, n.x, n.y, box.halfWidth, box.halfHeight].join(',');
@@ -541,11 +679,19 @@
         function trace(target) {
             if (!active || !plan) return;
             var el = target && target.closest && target.closest('.pvt-node, .pvt-edge-group');
+            // Hover temporarily overrides the selected card. Resolve selection
+            // again after Pivotick redraws the canvas or opens its sidebar.
+            if (!el) {
+                var selected = selectedNodes();
+                var item = selected.length === 1 && plan.items.get(selected[0].id);
+                if (item && !folded.has(item.node.id)) el = item.node.getGraphElement();
+            }
             if (el === hovered) return;
             clearFocus();
             if (!el || !root.contains(el)) return;
             hovered = el;
             graph.getDrawnEdges().forEach(function (edge) {
+                if (!visibleEdge(edge)) return;
                 var link = edge.getGraphElement();
                 var from = edge.from.getGraphElement(), to = edge.to.getGraphElement();
                 if (el !== link && el !== from && el !== to) return;
@@ -562,11 +708,135 @@
             if (hovered && !event.buttons) trace(event.relatedTarget);
         });
         root.addEventListener('pointerdown', clearFocus, true);
-        root.addEventListener('pointerleave', clearFocus);
+        root.addEventListener('click', function () {
+            if (active) requestAnimationFrame(function () { trace(null); });
+        }, true);
+        root.addEventListener('pointerleave', function () { trace(null); });
         var controls = document.createElement('div');
         controls.className = 'pe-flow-controls';
         controls.hidden = true;
         layouts.after(controls);
+        var previous = new Map(), origins = new Map();
+        // FLIP only the SVG presentation. The renderer retains final
+        // coordinates for routing, picking and subsequent pointer drags.
+        function animateLayout() {
+            var next = new Map(), nextOrigins = new Map(), changed = false;
+            var motion = previous.size && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            plan.items.forEach(function (item, id) {
+                var el = item.node.getGraphElement();
+                if (folded.has(id)) {
+                    nextOrigins.set(id, item.anchor);
+                    return;
+                }
+                next.set(id, item);
+                if (!el || !motion) return;
+                var prior = previous.get(id);
+                var from = prior || origins.get(id) || item.adjacent.map(function (n) {
+                    return previous.get(n.node.id);
+                }).find(Boolean);
+                if (!prior) {
+                    var source = graph.simplify.getOpenGroupNodes().find(function (group) {
+                        return previous.has(group.id) && group.info.members.some(function (member) { return member.id === id; });
+                    });
+                    if (source) from = previous.get(source.id);
+                }
+                if (!from) from = item;
+                var dx = from.x - item.x, dy = from.y - item.y;
+                if (prior && !dx && !dy && prior.height === item.height) return;
+                changed = true;
+                var anim = svgChild(el, 'animateTransform', { attributeName: 'transform', type: 'translate',
+                    additive: 'sum', from: dx + ' ' + dy, to: '0 0', dur: '320ms', begin: 'indefinite',
+                    calcMode: 'spline', keyTimes: '0;1', keySplines: '.2 .75 .25 1' });
+                anim.addEventListener('endEvent', function () { anim.remove(); }, { once: true });
+                anim.beginElement();
+                if (!prior) el.animate([{ opacity: 0 }, { opacity: 1 }], 290);
+                if (prior && prior.height !== item.height && item.height > prior.height) {
+                    var inset = 50 * (1 - prior.height / item.height);
+                    el.animate([{ clipPath: 'inset(' + inset + '% 0) fill-box' }, { clipPath: 'inset(0) fill-box' }], 260);
+                }
+            });
+            if (changed) root.querySelectorAll('.pvt-edge-group:not(.pe-flow-folded)').forEach(function (el) {
+                el.animate([{ opacity: .12 }, { opacity: 1 }], 330);
+            });
+            previous = next;
+            origins = nextOrigins;
+        }
+        var mode = 'compact', expanded = new Map(), folded = new Set();
+        // Restore only Simplify groups opened by a count in this layout.
+        function collapse(id) {
+            expanded.get(id).forEach(function (group) { graph.simplify.close(group); });
+            expanded.delete(id);
+        }
+        function collapseAll() {
+            expanded.forEach(function (groups, id) { collapse(id); });
+        }
+        var detail = document.createElement('select');
+        detail.className = 'pe-flow-detail';
+        detail.setAttribute('aria-label', 'Attack Flow detail');
+        [['compact', 'Compact'], ['spine', 'Spine only'], ['all', 'Show all cards']].forEach(function (pair) {
+            detail.add(new Option(pair[1], pair[0]));
+        });
+        detail.addEventListener('change', function () {
+            mode = detail.value;
+            collapseAll();
+            draw();
+        });
+        controls.appendChild(detail);
+        function visibleEdge(edge) {
+            return !folded.has(edge.from.id) && !folded.has(edge.to.id);
+        }
+        function clearGroups() {
+            root.querySelectorAll('.pe-flow-count').forEach(function (el) { el.remove(); });
+            root.querySelectorAll('.pe-flow-folded').forEach(function (el) { el.classList.remove('pe-flow-folded'); });
+        }
+        function bindToggle(button, toggle) {
+            function change(event) {
+                event.stopPropagation();
+                event.preventDefault();
+                var replacement = toggle();
+                if (event.type === 'keydown' && replacement) replacement.focus();
+            }
+            ['mousedown', 'pointerdown', 'touchstart', 'dblclick'].forEach(function (name) {
+                button.addEventListener(name, function (event) { event.stopPropagation(); });
+            });
+            button.addEventListener('click', change);
+            button.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter' || event.key === ' ') change(event);
+            });
+        }
+        function badge(item, members) {
+            var el = item.node.getGraphElement();
+            if (!el) return;
+            var id = item.node.id, open = expanded.has(id), box = item.node.getBorderBox();
+            var count = members.reduce(function (sum, child) {
+                var node = child.node;
+                return sum + (node.isGroup && node.info ? node.info.members.length : 1);
+            }, 0);
+            var label = (open ? 'Hide' : 'Show') + ' related cards (' + count + ')';
+            var g = svgChild(el, 'g', { class: 'pe-flow-count', role: 'button', tabindex: '0',
+                'aria-label': label, 'aria-expanded': String(open),
+                transform: 'translate(' + ((box ? box.halfWidth : 108) - 84) + ',' + ((box ? box.halfHeight : 55) - 24) + ')' });
+            svgChild(g, 'title', {}).textContent = label;
+            svgChild(g, 'rect', { width: 78, height: 21, rx: 8 });
+            svgChild(g, 'text', { x: 39, y: 14, 'text-anchor': 'middle' }).textContent =
+                open ? '− Hide' : '+ ' + count + ' more';
+            bindToggle(g, function () {
+                if (open) collapse(id);
+                else {
+                    var groups = members.filter(function (child) { return child.node.isGroup; })
+                        .map(function (child) { return child.node.id; });
+                    expanded.set(id, groups);
+                    groups.forEach(function (group) { graph.simplify.open(group); });
+                }
+                draw();
+                return el.querySelector('.pe-flow-count');
+            });
+        }
+        function zoomDetail() {
+            if (active) root.classList.toggle('pe-flow-zoomed-out', graph.renderer.getZoomTransform().k < .8);
+        }
+        var zoomWatch = new MutationObserver(zoomDetail);
+
 
         function button(container, label, action) {
             var el = document.createElement('button');
@@ -583,6 +853,8 @@
                 simulation.disable();
                 active = true;
                 if (original) drawer.updatePositions = position;
+                var zoom = graph.renderer.getZoomGroup();
+                zoomWatch.observe(zoom, { attributes: true, attributeFilter: ['transform'] });
                 panel.classList.add('pe-flow-active');
                 layouts.querySelectorAll('[data-layout]').forEach(function (el) {
                     el.classList.remove('active');
@@ -604,7 +876,6 @@
         button(controls, 'Go to start', function () { focus(false); });
         button(controls, 'Fit main path', function () { focus(true); });
         button(controls, 'Fit all', function () {
-            closePanel();
             graph.renderer.fitAndCenter();
         });
         var fromSelection = button(controls, 'Start from selection', function () {
@@ -634,32 +905,41 @@
             cancelAnimationFrame(frame);
             clearFocus();
             signature = null;
+            clearGroups();
             plan = arrange(graph.getCanvasNodes(), graph.getDrawnEdges(), startId);
+            var view = disclose(plan, mode, expanded);
+            folded = view.hidden;
             plan.items.forEach(function (item) {
                 var node = item.node;
                 node.x = item.x;
                 node.y = item.y;
                 node.vx = node.vy = 0;
                 var element = node.getGraphElement();
-                if (element) element.classList.toggle('pe-flow-main', !!item.main);
+                if (element) {
+                    element.classList.toggle('pe-flow-folded', folded.has(node.id));
+                    element.classList.toggle('pe-flow-main', !!item.main);
+                }
             });
             graph.getDrawnEdges().forEach(function (edge) {
                 var el = edge.getGraphElement();
                 var a = plan.items.get(edge.from.id), b = plan.items.get(edge.to.id);
                 if (!el) return;
+                el.classList.toggle('pe-flow-folded', !visibleEdge(edge));
                 var spine = !!(a && b && a.main && b.main && Math.abs(a.rank - b.rank) === 1);
                 el.classList.toggle('pe-flow-spine', spine);
                 el.dataset.flowRole = spine ? 'spine' : relationshipRole(edge);
             });
             graph.nextTick();
-            hint.textContent = plan.path.length > 1 ? '' : 'No directed path found. Showing grouped records.';
-        }
-        function closePanel() {
-            var toggle = root.querySelector('[data-mode="physics"][aria-pressed="true"]');
-            if (toggle) toggle.click();
+            zoomDetail();
+            animateLayout();
+            trace(null);
+            view.groups.forEach(function (members, key) {
+                if (!folded.has(key)) badge(plan.items.get(key), members);
+            });
+            if (plan.path.length < 2) hint.textContent = 'No directed path found. Showing grouped records.';
+            else hint.textContent = folded.size ? folded.size + ' grouped · Click a count to expand' : '';
         }
         function focus(fit) {
-            closePanel();
             var first = plan.path[0] || plan.items.values().next().value;
             if (!first) return;
             var bounds = graph.renderer.getVisibleBounds();
@@ -668,7 +948,8 @@
             var last = plan.path[plan.path.length - 1] || first;
             var left = first.x - first.width / 2;
             var span = last.x + last.width / 2 - left;
-            var inset = Math.min(112, width * 0.16);
+            var panelRight = panel.getBoundingClientRect().right - root.getBoundingClientRect().left;
+            var inset = Math.min(Math.max(112, panelRight + 16), width * .4);
             var available = width - inset - Math.min(210, width * 0.2);
             var scale = fit ? Math.min(1, available / span) : 1;
             graph.renderer.setViewport({
@@ -680,6 +961,13 @@
             if (!active || !event.target.closest('[data-layout]')) return;
             clearFocus();
             active = false;
+            zoomWatch.disconnect();
+            root.classList.remove('pe-flow-zoomed-out');
+            clearGroups();
+            previous.clear();
+            origins.clear();
+            folded.clear();
+            collapseAll();
             cancelAnimationFrame(decorationFrame);
             clearBridges(root);
             if (original) {

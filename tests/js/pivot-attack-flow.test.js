@@ -51,3 +51,23 @@ assert.equal(lanes.items.get('e').x, lanes.items.get('b').x);
 for (const id of 'egh') assert.ok(lanes.items.get(id).y > 0);
 assert.ok(lanes.items.get('f').y < 0);
 assert.equal(ids(arrange(typed, [link('h', 'a', 'mitigates'), link('a', 'b', 'uses')])), 'hab');
+
+// A single toggle reveals the full group, including deeper descendants.
+const crowded = [link('a', 'b', 'led-to'), link('b', 'c', 'related-to'),
+    ...Array.from('defg', id => link('c', id, 'related-to'))];
+function compact(mode, open) {
+    const layout = arrange(nodes, crowded);
+    const result = arrange.disclose(layout, mode, new Set(open ? ['b'] : []));
+    assert.equal(ids(layout), 'ab');
+    assert.ok(!result.hidden.has('h')); // disconnected
+    return result;
+}
+assert.equal(compact('compact', 0).hidden.size, 5);
+assert.equal(compact('compact', 1).hidden.size, 0);
+
+assert.equal(compact('all', 0).hidden.size, 0);
+assert.equal(arrange.disclose(arrange(nodes, []), 'compact', new Map()).hidden.size, 0);
+assert.equal(arrange.disclose(arrange(nodes, links), 'spine', new Map()).hidden.size, 3);
+assert.equal(compact('spine', 0).hidden.size, 5);
+assert.equal(compact('spine', 1).hidden.size, 0);
+assert.equal(compact('compact', 0).groups.get('b').length, 5);

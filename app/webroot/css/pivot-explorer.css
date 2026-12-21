@@ -299,3 +299,19 @@
     fill: var(--bs-body-bg, #fff);
     fill-opacity: 1;
 }
+
+.pe-flow-folded { display: none !important; }
+.pe-flow-detail {
+    grid-column: 1 / -1;
+    width: 100%;
+    padding: 5px 8px;
+    color: var(--bs-body-color);
+    background: var(--bs-body-bg);
+    border: 1px solid var(--bs-border-color);
+    border-radius: 5px;
+}
+.pe-flow-count { cursor: pointer; pointer-events: all; }
+.pe-flow-count rect { fill: #164454; stroke: #64d8de; stroke-width: 1px; }
+.pe-flow-count:hover rect, .pe-flow-count:focus rect { fill: #086b7a; stroke: white; }
+.pe-flow-count text { font: 600 12px system-ui, sans-serif; fill: white; }
+.pe-flow-zoomed-out .pvt-edge-group:not(.pe-flow-spine):not(.pe-flow-related) .label-container { visibility: hidden; }
