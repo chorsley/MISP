@@ -89,3 +89,14 @@ for (const mode of ['compact', 'spine', 'all']) {
         }
     }
 }
+
+// The overlay keeps both directions and parallel labels, but never pulls
+// in a neighbour's neighbours or duplicates the selected card.
+const nearby = arrange.neighbours(nodes[0], [
+    link('a', 'b', 'uses'), link('a', 'b', 'targets'), link('b', 'a', 'supports'),
+    link('c', 'a', 'mitigates'), link('b', 'd', 'uses'), link('a', 'a', 'references')
+]);
+assert.deepEqual(nearby.map(entry => [entry.node.id, entry.incoming, entry.outgoing]), [
+    ['b', ['supports'], ['uses', 'targets']], ['c', ['mitigates'], []]
+]);
+assert.deepEqual(arrange.neighbours(nodes[7], links), []);

@@ -1084,7 +1084,7 @@
 
         // Keep identifying values visible at every zoom level. Pivotick measures
         // the HTML box for edge endpoints, including any wrapped lines.
-        function pivotCard(node) {
+        function pivotCard(node, preview) {
             var d = node.getData();
             var kind = elementOf(node);
             var palette = window.MispPivotNodes.palette();
@@ -1125,13 +1125,14 @@
             card.appendChild(heading);
             card.appendChild(cardText(label == null ? title : label, 'label'));
             if (d.comment || attributes.length > 1) {
-                appendCardDetails(card, node, d.comment, attributes.slice(1), accent);
+                appendCardDetails(card, node, d.comment, attributes.slice(1), accent, preview);
             }
             return card;
         }
 
-        function appendCardDetails(card, node, comment, others, accent) {
-            var open = extendedCards.has(node.id);
+        function appendCardDetails(card, node, comment, others, accent, preview) {
+            var state = preview instanceof Set ? preview : extendedCards;
+            var open = state.has(node.id);
             var limit = 4;
             function row(key, value, field) {
                 var line = document.createElement('div');
@@ -1169,8 +1170,12 @@
             });
             button.addEventListener('click', function (event) {
                 event.stopPropagation();
-                if (open) extendedCards.delete(node.id);
-                else extendedCards.add(node.id);
+                if (open) state.delete(node.id);
+                else state.add(node.id);
+                if (state !== extendedCards) {
+                    card.replaceWith(pivotCard(node, state));
+                    return;
+                }
                 node.markDirty();
                 _graph.renderer.update();
             });
@@ -6162,7 +6167,7 @@
                     if (host.cards && _graph.simulation) {
                         installCardClearance(_graph.simulation);
                         if (window.MispAttackFlow) {
-                            _graph.on('ready', function () { window.MispAttackFlow(_graph, selectedNodes); });
+                            _graph.on('ready', function () { window.MispAttackFlow(_graph, selectedNodes, pivotCard); });
                         }
                     }
                     if (editor) {

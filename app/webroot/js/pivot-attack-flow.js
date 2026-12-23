@@ -458,7 +458,10 @@
 
     function relationshipRole(edge) {
         var data = edge.getData() || {};
-        var name = String(data.relationship_type || data.label || '').trim().toLowerCase();
+        return roleFor(data.relationship_type || data.label || '');
+    }
+    function roleFor(label) {
+        var name = String(label).trim().toLowerCase();
         if (direction.has(name)) return 'branch';
         if (['detects', 'detected-by'].includes(name)) return 'detection';
         if (['mitigates', 'mitigated-by', 'prevents', 'prevented-by', 'responds-to', 'responded-to-by'].includes(name)) return 'response';
@@ -595,7 +598,221 @@
         });
     }
 
-    function install(graph, selectedNodes) {
+    // A drawn line can represent several original references, including
+    // members of a closed Simplify group. Keep one preview per neighbour.
+    function neighbours(node, edges) {
+        var links = new Map();
+        edges.forEach(function (edge) {
+            var outgoing = edge.from.id === node.id;
+            if (!outgoing && edge.to.id !== node.id) return;
+            var other = outgoing ? edge.to : edge.from;
+            if (other.id === node.id) return;
+            if (!links.has(other.id)) links.set(other.id, { node: other, incoming: [], outgoing: [] });
+            var data = edge.getData() || {};
+            var entry = links.get(other.id);
+            (outgoing ? entry.outgoing : entry.incoming).push(data.relationship_type || data.label || data.kind || 'related-to');
+        });
+        return Array.from(links.values());
+    }
+    arrange.neighbours = neighbours;
+
+    function showCluster(canvas, node, links, edges, renderCard, onClose) {
+        var expanded = new Set(), sides = [], focus, wires;
+        function add(parent, tag, name, text) {
+            var el = document.createElement(tag);
+            el.className = 'pe-cluster-' + name;
+            if (text) el.textContent = text;
+            parent.appendChild(el);
+            return el;
+        }
+        var layer = add(canvas, 'div', 'layer');
+        var cluster = add(layer, 'section', 'cards');
+        layer.setAttribute('role', 'dialog');
+        layer.setAttribute('aria-label', 'Connected cards');
+        var close = add(layer, 'button', 'close', 'Close ×');
+        close.type = 'button';
+        function dismiss() {
+            resize.disconnect();
+            cancelAnimationFrame(frame);
+            layer.remove();
+            onClose();
+            document.removeEventListener('keydown', escape, true);
+        }
+        function escape(event) {
+            if (event.key === 'Escape') {
+                event.stopPropagation();
+                dismiss();
+            }
+        }
+        document.addEventListener('keydown', escape, true);
+        layer.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' && event.target.matches('button')) {
+                event.preventDefault();
+                event.target.click();
+            }
+            event.stopPropagation();
+        });
+        layer.addEventListener('click', function (event) {
+            if (event.target === close || !event.target.closest('.misp-pivot-card, .pe-cluster-link')) dismiss();
+        });
+        // Both directions to the same object stay together on one card.
+        function side(entriesForNode, incoming) {
+            var entries = entriesForNode.filter(function (entry) { return !!entry.incoming.length === incoming; });
+            if (!entries.length) return;
+            var column = add(cluster, 'section', 'side');
+            if (incoming) column.classList.add('pe-cluster-incoming');
+            add(column, 'strong', 'heading', (incoming ? 'Incoming' : 'Outgoing') + ' · ' + entries.length);
+            var list = add(column, 'div', 'list');
+            var cards = [];
+            sides.push({ list: list, cards: cards, incoming: incoming });
+            entries.forEach(function (entry) {
+                var group = add(list, 'div', 'entry');
+                cards.push(group);
+                group.dataset.linkRole = roleFor(entry.incoming[0] || entry.outgoing[0]);
+                if (entry.incoming.length && entry.outgoing.length) group.classList.add('pe-cluster-both');
+                var labelsRow = add(group, 'button', 'labels');
+                labelsRow.type = 'button';
+                group.addEventListener('click', function (event) {
+                    event.stopPropagation();
+                    show(entry.node, neighbours(entry.node, edges), group.getBoundingClientRect());
+                });
+                function labels(names, right) {
+                    names.forEach(function (name) {
+                        add(labelsRow, 'span', 'link', right ? name : '← ' + name);
+                    });
+                }
+                labels(entry.incoming, true);
+                labels(entry.outgoing, !incoming);
+                var preview = renderCard(entry.node, expanded);
+                labelsRow.setAttribute('aria-label', 'Show connections for ' + (preview.querySelector('.pe-card-label') || preview).textContent);
+                group.appendChild(preview);
+            });
+        }
+        function show(selected, connections, origin) {
+            resize.disconnect();
+            cluster.replaceChildren();
+            layer.scrollTop = 0;
+            sides = [];
+            side(connections, true);
+            focus = add(cluster, 'section', 'focus');
+            add(focus, 'strong', 'heading', 'Selected card');
+            focus.appendChild(renderCard(selected, expanded));
+            side(connections, false);
+            wires = svgChild(cluster, 'svg', { class: 'pe-cluster-wires', 'aria-hidden': 'true' });
+            resize.observe(layer);
+            resize.observe(focus);
+            sides.forEach(function (side) {
+                side.list.addEventListener('scroll', schedule);
+                side.cards.forEach(function (card) { resize.observe(card); });
+            });
+            fit();
+            close.focus({ preventScroll: true });
+            if (!matchMedia('(prefers-reduced-motion: reduce)').matches) flyIn(origin);
+        }
+
+        // Animate copies outside the scrolling lists so the flights aren't clipped
+        // and the connectors can measure the final card positions immediately.
+        function flyIn(origin) {
+            var bounds = cluster.getBoundingClientRect();
+            var centre = focus.getBoundingClientRect();
+            function flight(el, from, to, delay, scale) {
+                var dx = from.left + from.width / 2 - to.left - to.width / 2;
+                var dy = from.top + from.height / 2 - to.top - to.height / 2;
+                return el.animate([
+                    { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + scale + ')', opacity: scale },
+                    { transform: 'none', opacity: 1 }
+                ], { duration: 300, delay: delay, easing: 'cubic-bezier(.2,.75,.3,1)', fill: 'backwards' });
+            }
+            if (origin) flight(focus.lastElementChild, origin, focus.lastElementChild.getBoundingClientRect(), 0, .85);
+            var start = origin ? 160 : 0;
+            sides.forEach(function (side) {
+                var list = side.list.getBoundingClientRect();
+                side.cards.forEach(function (card, index) {
+                    var box = card.getBoundingClientRect();
+                    var delay = start + Math.min(index, 8) * 14;
+                    if (box.top >= list.bottom || box.bottom <= list.top) return;
+                    card.animate([{ opacity: 0 }, { opacity: 0 }], delay + 300);
+                    if (box.bottom > list.bottom) return;
+                    var copy = card.cloneNode(true);
+                    copy.inert = true;
+                    copy.style.cssText = 'position:absolute;pointer-events:none;width:' + box.width +
+                        'px;left:' + (box.left - bounds.left) + 'px;top:' + (box.top - bounds.top) + 'px';
+                    cluster.appendChild(copy);
+                    flight(copy, centre, box, delay, .35).onfinish = function () { copy.remove(); };
+                });
+            });
+            wires.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, delay: start + 230, fill: 'backwards' });
+        }
+
+        // Route in the gaps above and alongside the cards, independently
+        // of the graph's pan and zoom. All coordinates are in overlay pixels.
+        var frame;
+        function schedule() {
+            if (!frame) frame = requestAnimationFrame(connect);
+        }
+        function connect() {
+            frame = null;
+            wires.replaceChildren();
+            var bounds = wires.getBoundingClientRect();
+            if (!bounds.width) return;
+            var centre = focus.getBoundingClientRect();
+            var mid = centre.top + centre.height / 2 - bounds.top + 10;
+            sides.forEach(function (side) {
+                var list = side.list.getBoundingClientRect();
+                var sign = side.incoming ? -1 : 1;
+                var start = (side.incoming ? centre.left : centre.right) - bounds.left + sign * 3;
+                var rail = start + sign * 16;
+
+                var top = mid, bottom = mid;
+                function arrow(x, y, dir, colour) {
+                    svgChild(wires, 'path', { d: 'M' + x + ',' + y + 'l' + (-dir * 9) + ',-5v10Z', fill: colour });
+                }
+                side.cards.forEach(function (card) {
+                    var box = card.getBoundingClientRect();
+                    if (box.bottom <= list.top || box.top >= list.bottom) return;
+                    var preview = card.querySelector('.misp-pivot-card').getBoundingClientRect();
+                    var visibleTop = Math.max(preview.top, list.top);
+                    var visibleBottom = Math.min(preview.bottom, list.bottom);
+                    if (visibleBottom - visibleTop < 12) return;
+                    var y = (visibleTop + visibleBottom) / 2 - bounds.top;
+                    var x = (side.incoming ? box.right : box.left) - bounds.left;
+                    var near = Math.abs(x - rail) < 60;
+                    var row = near ? y : Math.max(box.top + 3, list.top - 3) - bounds.top;
+                    var path = 'M' + rail + ',' + row;
+                    if (!near) path += 'H' + (x - sign * 13) + 'V' + y;
+                    var colour = getComputedStyle(card).getPropertyValue('--pe-link');
+                    svgChild(wires, 'path', { d: path + 'H' + x, fill: 'none', stroke: colour, 'stroke-width': 2 });
+                    if (side.incoming) arrow(x + 12, y, 1, colour);
+                    if (!side.incoming || card.classList.contains('pe-cluster-both')) arrow(x, y, sign, colour);
+                    top = Math.min(top, row);
+                    bottom = Math.max(bottom, row);
+                });
+                svgChild(wires, 'path', { d: 'M' + rail + ',' + top + 'V' + bottom + 'M' + rail + ',' + mid + 'H' + start,
+                    fill: 'none', stroke: '#75ccdf', 'stroke-width': 2 });
+                if (side.incoming) arrow(start, mid, 1, '#75ccdf');
+            });
+        }
+        // Give each side one column, then allocate spare columns to the
+        // longest list until the available rows can fit all its cards.
+        function fit() {
+            var spare = Math.floor((layer.clientWidth - 250 - 34 * sides.length) / 210) - sides.length;
+            sides.forEach(function (side) { side.columns = 1; });
+            while (spare-- > 0) {
+                var longest = sides.reduce(function (a, b) {
+                    return a.cards.length / a.columns >= b.cards.length / b.columns ? a : b;
+                });
+                if (longest.cards.length <= longest.columns * 2) break;
+                longest.columns++;
+            }
+            sides.forEach(function (side) { side.list.style.setProperty('--columns', side.columns); });
+            schedule();
+        }
+        var resize = new ResizeObserver(fit);
+        show(node, links);
+        return dismiss;
+    }
+
+    function install(graph, selectedNodes, renderCard) {
         var root = graph.UIManager.getRootContainer();
         var layouts = root.querySelector('.pvt-physicsflyout-layouts');
         if (!layouts) return;
@@ -680,8 +897,24 @@
             if (hovered && !event.buttons) trace(event.relatedTarget);
         });
         root.addEventListener('pointerdown', clearFocus, true);
-        root.addEventListener('click', function () {
-            if (active) requestAnimationFrame(function () { trace(null); });
+        var dismissCluster;
+        root.addEventListener('click', function (event) {
+            if (!active) return;
+            requestAnimationFrame(function () { trace(null); });
+            var target = event.target.closest('.pvt-node');
+            if (!target || event.target.closest('.pe-flow-count, .pe-card-extend') ||
+                event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            var node = graph.getCanvasNodes().find(function (n) { return n.getGraphElement() === target; });
+            if (!node || node.isGroup) return;
+            var edges = graph.getMutableEdges().filter(function (edge) {
+                return graph.getDrawnLine(edge);
+            });
+            var links = neighbours(node, edges);
+            if (!links.length) return;
+            if (dismissCluster) dismissCluster();
+            dismissCluster = showCluster(target.closest('.pvt-canvas'), node, links, edges, renderCard, function () {
+                dismissCluster = null;
+            });
         }, true);
         root.addEventListener('pointerleave', function () { trace(null); });
         var controls = document.createElement('div');
@@ -838,6 +1071,12 @@
             draw();
             focus(false);
         });
+        trigger.insertAdjacentHTML('afterbegin',
+            '<span class="pvt-flyout-icon" aria-hidden="true">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<circle cx="4" cy="18" r="2"/><circle cx="12" cy="12" r="2"/>' +
+            '<path d="M6 18h3a3 3 0 0 0 3-3v-1m0-4V9a3 3 0 0 1 3-3h7m-4-4 4 4-4 4"/>' +
+            '</svg></span>');
         trigger.style.gridColumn = '1 / -1';
         trigger.setAttribute('aria-pressed', 'false');
         trigger.title = 'Follow directed relationships from left to right';
@@ -928,6 +1167,7 @@
             if (!active || !event.target.closest('[data-layout]')) return;
             clearFocus();
             active = false;
+            if (dismissCluster) dismissCluster();
             zoomWatch.disconnect();
             root.classList.remove('pe-flow-zoomed-out');
             clearGroups();
